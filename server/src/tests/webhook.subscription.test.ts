@@ -9,7 +9,13 @@ jest.mock('@/utils/logger', () => {
 });
 
 const mockSendSlackMessage = jest.fn(async (..._args: any[]) => undefined);
-jest.mock('@/services/slack.services', () => jest.fn().mockImplementation(() => ({ sendSlackMessage: mockSendSlackMessage })));
+const mockSlackService = jest.fn();
+jest.mock('@/services/slack.services', () =>
+  jest.fn().mockImplementation((token: string) => {
+    mockSlackService(token);
+    return { sendSlackMessage: mockSendSlackMessage };
+  }),
+);
 
 const mockFind = jest.fn();
 jest.mock('@/models/incomingWebhook.model', () => ({ find: (...args: any[]) => mockFind(...args) }));
@@ -23,6 +29,7 @@ jest.mock('@/utils/tribe_client', () => ({
 }));
 
 import WebhookController from '@/controllers/webhook.controller';
+import { encryptTokenAtRest } from '@/utils/tokenCrypto';
 
 const call = async (body: any) => {
   const res: any = {};
@@ -69,5 +76,25 @@ describe('WebhookController SUBSCRIPTION', () => {
     // Assert
     const memberIds = mockQuery.mock.calls.filter(([options]) => options.name === 'member').map(([options]) => options.args.variables.id);
     expect(memberIds).toEqual(['m1', 'admin1']);
+  });
+
+  it('sends with the plain token when it is stored encrypted', async () => {
+    // Arrange
+    const env = { ...process.env };
+    process.env.ENCRYPTION_KEY = 'e'.repeat(64);
+    const stored = encryptTokenAtRest('xoxb-secret');
+    mockFind.mockReturnValue({ lean: async () => [{ accessToken: stored, channelId: 'C1', spaceIds: [], events: ['post.published'] }] });
+
+    // Act
+    await call({
+      type: 'SUBSCRIPTION',
+      networkId: 'net1',
+      data: { name: 'post.published', object: { id: 'p1', createdById: 'm1', spaceId: 's1' } },
+    });
+    process.env = env;
+
+    // Assert
+    expect(stored).not.toContain('xoxb');
+    expect(mockSlackService).toHaveBeenCalledWith('xoxb-secret');
   });
 });

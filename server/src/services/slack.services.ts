@@ -5,6 +5,7 @@ import * as blockUtils from '@utils/blockParser';
 import * as utils from '@utils/util';
 import { Types } from '@tribeplatform/gql-client';
 import IncomingWebhookModel from '@/models/incomingWebhook.model';
+import { decryptTokenAtRest } from '@/utils/tokenCrypto';
 
 // One logger for the module: every node-logger instance registers its own process
 // 'uncaughtException' handler, so creating one per SlackService leaked listeners.
@@ -53,13 +54,19 @@ class SlackService {
   }
   /**
    * Flags every connection that uses this token, so it is skipped on every pod and after restarts.
+   * Called with the network id the event came from, so only that network's connections are read.
    * Reconnecting the workspace creates a new connection with a new token, which is not flagged.
    */
   private async markTokenInactive(reason: string, networkId?: string) {
     try {
-      const filter: Record<string, string> = { accessToken: this.token };
-      if (networkId) filter.networkId = networkId;
-      await IncomingWebhookModel.updateMany(filter, { $set: { tokenInactiveAt: new Date(), tokenInactiveReason: reason } });
+      // Tokens are stored encrypted with a random IV, so they cannot be matched in the query:
+      // read the network's connections and compare the decrypted tokens.
+      const connections = await IncomingWebhookModel.find(networkId ? { networkId } : {})
+        .select('_id accessToken')
+        .lean();
+      const ids = connections.filter(connection => decryptTokenAtRest(connection.accessToken) === this.token).map(connection => connection._id);
+      if (!ids.length) return;
+      await IncomingWebhookModel.updateMany({ _id: { $in: ids } }, { $set: { tokenInactiveAt: new Date(), tokenInactiveReason: reason } });
     } catch (err) {
       logger.error(err);
     }

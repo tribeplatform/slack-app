@@ -3,6 +3,7 @@ import { CLIENT_ID, CLIENT_SECRET, GRAPHQL_URL, SLACK_CLIENT_ID, SLACK_CLIENT_SE
 import passport from 'passport';
 import express from 'express';
 import IncomingWebhookModel from '@/models/incomingWebhook.model';
+import { encryptConnectionSecrets } from '@/utils/connectionSecrets';
 import { IncomingWebhook as IncomingWebhookType } from '@/interfaces/incoming-webhook.interface';
 import { createLogger } from '@/utils/logger';
 import SlackService from '@/services/slack.services';
@@ -63,21 +64,25 @@ const init = (app: express.Application) => {
             logger.warn(`Slack OAuth returned no incoming webhook networkId=${networkId} teamId=${params?.team_id}`);
             return done(null, false);
           }
-          const webhook: IncomingWebhookType = await IncomingWebhookModel.create({
-            channel: params?.incoming_webhook?.channel,
-            channelId: params?.incoming_webhook?.channel_id,
-            url: params?.incoming_webhook?.url,
-            configUrl: params?.incoming_webhook?.configuration_url,
-            scope: params?.scope,
-            accessToken: params?.access_token,
-            userId: params?.user_id,
-            teamId: params?.team_id,
-            teamName: params?.team_name,
-            memberId,
-            networkId,
-            spaceIds: spaceIds?.split(',') || [],
-            events: DEFAULT_EVENTS,
-          });
+          // The token and webhook URL are stored encrypted; the welcome message uses the plain token.
+          const accessToken = params?.access_token;
+          const webhook: IncomingWebhookType = await IncomingWebhookModel.create(
+            encryptConnectionSecrets({
+              channel: params?.incoming_webhook?.channel,
+              channelId: params?.incoming_webhook?.channel_id,
+              url: params?.incoming_webhook?.url,
+              configUrl: params?.incoming_webhook?.configuration_url,
+              scope: params?.scope,
+              accessToken: params?.access_token,
+              userId: params?.user_id,
+              teamId: params?.team_id,
+              teamName: params?.team_name,
+              memberId,
+              networkId,
+              spaceIds: spaceIds?.split(',') || [],
+              events: DEFAULT_EVENTS,
+            }),
+          );
           try {
             const globalClient = new GlobalClient({
               clientId: CLIENT_ID,
@@ -94,7 +99,7 @@ const init = (app: express.Application) => {
               const image = (network?.favicon as Types.Image)?.urls?.thumb || (network?.favicon as Types.Image)?.url;
               options.image = image;
             }
-            await new SlackService(webhook.accessToken).sendWelcomeMessage(options);
+            await new SlackService(accessToken).sendWelcomeMessage(options);
           } catch (err) {
             // The connection is saved; a failed welcome message (Bettermode 429, Slack error) must not turn the install into a 500.
             logger.error(err);
