@@ -17,4 +17,7 @@ cleanEnv(process.env, {
   SLACK_CLIENT_ID: notEmpty(),
   SLACK_CLIENT_SECRET: notEmpty(),
   LOG_FORMAT: str({ devDefault: 'debug', default: 'info', choices: ['info', 'debug'] }),
+  // Encrypts the stored Slack tokens and webhook URLs. Optional: without it they stay in plain text.
+  ENCRYPTION_KEY: str({ default: '' }),
+  TOKEN_ENCRYPTION_ROLLBACK: str({ default: '', choices: ['true', 'false', ''] }),
 });

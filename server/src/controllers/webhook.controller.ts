@@ -5,6 +5,7 @@ import { createLogger, logger } from '@/utils/logger';
 import { SERVER_URL } from '@/config';
 import SlackService, { UpdateMessagePayload } from '@/services/slack.services';
 import IncomingWebhookModel from '@/models/incomingWebhook.model';
+import { decryptConnectionSecrets } from '@/utils/connectionSecrets';
 import { IncomingWebhook as IncomingWebhookType } from '@/interfaces/incoming-webhook.interface';
 import { getNetworkHostnames, resolveRedirect, signConnectToken } from '@/utils/auth';
 import { getNetwork, getTribeClient, listMemberByIds } from '@/utils/tribe_client';
@@ -228,9 +229,8 @@ class WebhookController {
    */
   private async handleSubscription(input) {
     const { networkId } = input as { networkId: string };
-    const webhooks: IncomingWebhookType[] = await IncomingWebhookModel.find({
-      networkId,
-    }).lean();
+    // The token and webhook URL are stored encrypted; decrypt them before sending.
+    const webhooks: IncomingWebhookType[] = (await IncomingWebhookModel.find({ networkId }).lean()).map(decryptConnectionSecrets);
     const { object } = input?.data as { object: any; networkId: string };
     const spaceId = object?.spaceId;
     const webhookUrls = webhooks

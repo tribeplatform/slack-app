@@ -19,7 +19,13 @@ const mockCreate = jest.fn();
 jest.mock('@/models/incomingWebhook.model', () => ({ create: (...args: any[]) => mockCreate(...args) }));
 
 const mockSendWelcomeMessage = jest.fn();
-jest.mock('@/services/slack.services', () => jest.fn().mockImplementation(() => ({ sendWelcomeMessage: mockSendWelcomeMessage })));
+const mockSlackService = jest.fn();
+jest.mock('@/services/slack.services', () =>
+  jest.fn().mockImplementation((token: string) => {
+    mockSlackService(token);
+    return { sendWelcomeMessage: mockSendWelcomeMessage };
+  }),
+);
 
 const mockNetworkGet = jest.fn();
 jest.mock('@tribeplatform/gql-client', () => ({
@@ -29,6 +35,7 @@ jest.mock('@tribeplatform/gql-client', () => ({
 import express from 'express';
 import passportMiddleware from '@middlewares/passport.middleware';
 import { signOAuthState } from '@/utils/auth';
+import { decryptTokenAtRest, isEncryptedSecret } from '@/utils/tokenCrypto';
 
 const params = {
   ok: true,
@@ -62,9 +69,31 @@ describe('Slack OAuth verify callback', () => {
     const done = await runVerify();
 
     // Assert
-    expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ networkId: 'net1', memberId: 'member1', channelId: 'C1', accessToken: 'xoxb-1' }));
+    expect(mockCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ networkId: 'net1', memberId: 'member1', channelId: 'C1', accessToken: 'xoxb-1' }),
+    );
     expect(mockSendWelcomeMessage).toHaveBeenCalled();
     expect(done).toHaveBeenCalledWith(null, expect.objectContaining({ channelId: 'C1' }));
+  });
+
+  it('stores the token and webhook URL encrypted and welcomes with the plain token', async () => {
+    // Arrange
+    const env = { ...process.env };
+    process.env.ENCRYPTION_KEY = 'e'.repeat(64);
+
+    // Act
+    await runVerify();
+
+    // Assert
+    const saved = mockCreate.mock.calls[0][0];
+    expect(isEncryptedSecret(saved.accessToken)).toBe(true);
+    expect(isEncryptedSecret(saved.url)).toBe(true);
+    expect(decryptTokenAtRest(saved.accessToken)).toBe('xoxb-1');
+    expect(decryptTokenAtRest(saved.url)).toBe('https://hooks.slack.test/1');
+    expect(saved.configUrl).toBe('https://slack.test/config');
+    expect(saved.channelId).toBe('C1');
+    expect(mockSlackService).toHaveBeenCalledWith('xoxb-1');
+    process.env = env;
   });
 
   it('fails the flow without a 500 when Slack returns no incoming webhook', async () => {
